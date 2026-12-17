@@ -1,45 +1,50 @@
 #!/usr/bin/env python3
-"""Sofa Fluff Denial: a golden retriever, proudly innocent, amid exploded
-sofa-cushion fluff. Pure-stdlib editorial-cartoon renderer.
+"""Sofa Fluff Denial, revision: a huge, proud, side-eyeing golden retriever
+sitting in the wreckage of an exploded sofa cushion, denying everything.
 
-Writes one 1024x1024 PNG to $MAKEFUN_OUTPUT_DIR/entry.png (default /output,
-falling back to ./entry.png when /output is not writable).
+Pure-stdlib painterly renderer (supersampled scanline shapes, alpha glazes,
+deterministic fur strokes, 5x7 bitmap lettering) writing one 1024x1024 PNG
+to $MAKEFUN_OUTPUT_DIR/entry.png (default /output, ./entry.png fallback).
 """
 import math
 import os
+import random
 import struct
 import zlib
 
 W = H = 1024
-SS = 2                      # supersampling factor for anti-aliasing
+SS = 2
 SW = W * SS
 
-INK = (32, 48, 58)
-WALL = (246, 226, 188)
-WALL_SH = (238, 210, 164)
-FLOOR = (181, 121, 78)
-FLOOR_D = (158, 101, 62)
-RUG = (196, 70, 66)
-RUG_D = (168, 52, 52)
-SOFA = (27, 127, 140)
-SOFA_D = (18, 94, 107)
-SOFA_L = (47, 157, 173)
-HOLE = (24, 58, 66)
-GOLD = (233, 168, 59)
-GOLD_D = (201, 127, 34)
-EAR = (185, 111, 30)
-CREAM = (255, 240, 210)
-FLUFF = (255, 255, 255)
-FLUFF_SH = (205, 224, 232)
-RED = (214, 69, 69)
-PINK = (244, 165, 150)
+INK = (43, 32, 28)
+WALL_T = (252, 231, 199)
+WALL_B = (238, 199, 152)
+FLOOR = (166, 106, 66)
+FLOOR_D = (138, 84, 50)
+RUG = (178, 58, 62)
+RUG_D = (146, 42, 50)
+SOFA = (24, 116, 128)
+SOFA_D = (15, 82, 96)
+SOFA_L = (44, 150, 162)
+HOLE = (18, 48, 56)
+GOLD = (236, 172, 66)
+GOLD_L = (250, 204, 110)
+GOLD_D = (205, 132, 38)
+EAR = (208, 140, 46)
+CREAM = (255, 242, 214)
+FLUFF = (255, 255, 252)
+FLUFF_SH = (206, 226, 236)
+FLUFF_D = (172, 198, 214)
+RED = (205, 52, 52)
+PINK = (248, 170, 152)
+WHITE = (255, 255, 255)
 
 
 class Canvas:
     def __init__(self):
         self.px = bytearray(SW * SW * 3)
 
-    def _span(self, y, x0, x1, col):
+    def _span(self, y, x0, x1, col, alpha=255):
         if y < 0 or y >= SW:
             return
         x0 = max(0, x0)
@@ -47,28 +52,37 @@ class Canvas:
         if x1 < x0:
             return
         i = (y * SW + x0) * 3
-        self.px[i:i + (x1 - x0 + 1) * 3] = bytes(col) * (x1 - x0 + 1)
+        n = x1 - x0 + 1
+        if alpha >= 255:
+            self.px[i:i + n * 3] = bytes(col) * n
+        else:
+            a = alpha / 255.0
+            b = 1.0 - a
+            r, g, bl = col
+            for k in range(i, i + n * 3, 3):
+                self.px[k] = int(r * a + self.px[k] * b)
+                self.px[k + 1] = int(g * a + self.px[k + 1] * b)
+                self.px[k + 2] = int(bl * a + self.px[k + 2] * b)
 
-    def rect(self, x0, y0, x1, y1, col):
+    def rect(self, x0, y0, x1, y1, col, alpha=255):
         for y in range(int(y0 * SS), int(y1 * SS) + 1):
-            self._span(y, int(x0 * SS), int(x1 * SS), col)
+            self._span(y, int(x0 * SS), int(x1 * SS), col, alpha)
 
-    def ellipse(self, cx, cy, rx, ry, col):
+    def vgrad(self, y0, y1, top, bot):
+        for y in range(int(y0 * SS), int(y1 * SS) + 1):
+            t = (y / SS - y0) / max(1.0, y1 - y0)
+            col = tuple(int(top[c] + (bot[c] - top[c]) * t) for c in range(3))
+            self._span(y, 0, SW - 1, col)
+
+    def ellipse(self, cx, cy, rx, ry, col, alpha=255):
         for yy in range(int((cy - ry) * SS), int((cy + ry) * SS) + 1):
             t = ((yy / SS) - cy) / ry
             if abs(t) > 1:
                 continue
             dx = rx * math.sqrt(1 - t * t)
-            self._span(yy, int((cx - dx) * SS), int((cx + dx) * SS), col)
+            self._span(yy, int((cx - dx) * SS), int((cx + dx) * SS), col, alpha)
 
-    def ring(self, cx, cy, rx, ry, width, col, a0=0.0, a1=2 * math.pi):
-        steps = max(24, int(max(rx, ry) * abs(a1 - a0) / 3))
-        pts = [(cx + rx * math.cos(a0 + (a1 - a0) * i / steps),
-                cy + ry * math.sin(a0 + (a1 - a0) * i / steps))
-               for i in range(steps + 1)]
-        self.line(pts, width, col)
-
-    def poly(self, pts, col):
+    def poly(self, pts, col, alpha=255):
         ys = [p[1] for p in pts]
         for yy in range(int(min(ys) * SS), int(max(ys) * SS) + 1):
             y = yy / SS
@@ -81,28 +95,35 @@ class Canvas:
                     xs.append(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
             xs.sort()
             for i in range(0, len(xs) - 1, 2):
-                self._span(yy, int(xs[i] * SS), int(xs[i + 1] * SS), col)
+                self._span(yy, int(xs[i] * SS), int(xs[i + 1] * SS), col, alpha)
 
-    def line(self, pts, width, col):
+    def line(self, pts, width, col, alpha=255):
         r = width / 2.0
         for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
             d = math.hypot(x2 - x1, y2 - y1)
-            steps = max(1, int(d / max(1.0, r * 0.55)))
+            steps = max(1, int(d / max(1.0, r * 0.6)))
             for i in range(steps + 1):
                 t = i / steps
-                self.ellipse(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, r, r, col)
+                self.ellipse(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, r, r, col, alpha)
 
-    def shape(self, pts, col, outline=INK, ow=7):
-        self.poly(pts, col)
-        if outline:
-            self.line(pts + [pts[0]], ow, outline)
+    def ring(self, cx, cy, rx, ry, width, col, a0=0.0, a1=2 * math.pi, alpha=255):
+        steps = max(24, int(max(rx, ry) * abs(a1 - a0) / 3))
+        pts = [(cx + rx * math.cos(a0 + (a1 - a0) * i / steps),
+                cy + ry * math.sin(a0 + (a1 - a0) * i / steps))
+               for i in range(steps + 1)]
+        self.line(pts, width, col, alpha)
 
-    def blob(self, cx, cy, rx, ry, col, outline=INK, ow=7):
+    def blob(self, cx, cy, rx, ry, col, outline=INK, ow=9):
         if outline:
             self.ellipse(cx, cy, rx + ow / 2, ry + ow / 2, outline)
         self.ellipse(cx, cy, rx, ry, col)
 
-    def rrect(self, x0, y0, x1, y1, r, col, outline=INK, ow=7):
+    def shape(self, pts, col, outline=INK, ow=9):
+        self.poly(pts, col)
+        if outline:
+            self.line(pts + [pts[0]], ow, outline)
+
+    def rrect(self, x0, y0, x1, y1, r, col, outline=INK, ow=9):
         if outline:
             self.rrect(x0 - ow / 2, y0 - ow / 2, x1 + ow / 2, y1 + ow / 2,
                        r + ow / 2, outline, None)
@@ -115,8 +136,9 @@ class Canvas:
     def downsample(self):
         out = bytearray(W * H * 3)
         for y in range(H):
+            base = (2 * y) * SW * 3
             for x in range(W):
-                i = ((2 * y) * SW + 2 * x) * 3
+                i = base + 2 * x * 3
                 j = (y * W + x) * 3
                 for c in range(3):
                     out[j + c] = (self.px[i + c] + self.px[i + 3 + c] +
@@ -125,7 +147,7 @@ class Canvas:
         return bytes(out)
 
 
-def bez(p0, p1, p2, p3, n=24):
+def bez(p0, p1, p2, p3, n=28):
     pts = []
     for i in range(n + 1):
         t = i / n
@@ -145,290 +167,304 @@ def curve(*segs):
     return pts
 
 
-# --- tiny stroke font (uppercase), glyphs in a 0..1 box -------------------
-GLYPHS = {
-    "I": [[(0.2, 0), (0.8, 0)], [(0.5, 0), (0.5, 1)], [(0.2, 1), (0.8, 1)]],
-    "S": [[(0.82, 0.18), (0.62, 0.02), (0.34, 0.02), (0.16, 0.2), (0.2, 0.42),
-           (0.5, 0.52), (0.8, 0.6), (0.84, 0.82), (0.64, 0.99), (0.34, 0.99),
-           (0.14, 0.84)]],
-    "A": [[(0.05, 1), (0.5, 0), (0.95, 1)], [(0.27, 0.62), (0.73, 0.62)]],
-    "W": [[(0.02, 0), (0.2, 1), (0.5, 0.3), (0.8, 1), (0.98, 0)]],
-    "N": [[(0.08, 1), (0.08, 0), (0.92, 1), (0.92, 0)]],
-    "O": [[(0.5, 0), (0.85, 0.08), (0.98, 0.35), (0.98, 0.65), (0.85, 0.92),
-           (0.5, 1), (0.15, 0.92), (0.02, 0.65), (0.02, 0.35), (0.15, 0.08),
-           (0.5, 0)]],
-    "T": [[(0.05, 0), (0.95, 0)], [(0.5, 0), (0.5, 1)]],
-    "H": [[(0.1, 0), (0.1, 1)], [(0.9, 0), (0.9, 1)], [(0.1, 0.5), (0.9, 0.5)]],
-    "G": [[(0.9, 0.22), (0.66, 0.03), (0.34, 0.03), (0.1, 0.26), (0.08, 0.66),
-           (0.3, 0.96), (0.66, 0.99), (0.92, 0.82), (0.92, 0.56), (0.58, 0.56)]],
-    ".": [[(0.12, 0.9), (0.14, 0.98)]],
-    " ": [],
+# 5x7 bitmap font (rows top->bottom), only the letters the punchline needs
+FONT = {
+    "I": ["01110", "00100", "00100", "00100", "00100", "00100", "01110"],
+    "S": ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+    "A": ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+    "W": ["10001", "10001", "10001", "10101", "10101", "11011", "10001"],
+    "N": ["10001", "11001", "10101", "10011", "10001", "10001", "10001"],
+    "O": ["01110", "10001", "10001", "10001", "10001", "10001", "01110"],
+    "T": ["11111", "00100", "00100", "00100", "00100", "00100", "00100"],
+    "H": ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+    "G": ["01110", "10001", "10000", "10111", "10001", "10001", "01111"],
+    ".": ["00000", "00000", "00000", "00000", "00000", "01100", "01100"],
+    " ": ["00000"] * 7,
 }
 
 
-def text(cv, s, cx, cy, height, col=INK, width=9):
-    adv = height * 0.78
-    x = cx - adv * len(s) / 2
+def text(cv, s, cx, cy, cell, col=INK):
+    """Bold block lettering centred at (cx, cy); cell = pixel size of a bit."""
+    adv = cell * 6
+    x0 = cx - adv * len(s) / 2 + cell / 2
+    y0 = cy - cell * 7 / 2
     for ch in s:
-        for stroke in GLYPHS[ch]:
-            pts = [(x + px * height * 0.66, cy - height / 2 + py * height)
-                   for px, py in stroke]
-            cv.line(pts, width, col)
-        x += adv
+        glyph = FONT[ch]
+        for row in range(7):
+            for col_i in range(5):
+                if glyph[row][col_i] == "1":
+                    cv.rect(x0 + col_i * cell - cell * 0.56,
+                            y0 + row * cell - cell * 0.56,
+                            x0 + col_i * cell + cell * 0.56,
+                            y0 + row * cell + cell * 0.56, col)
+        x0 += adv
 
 
 def puff(cv, cx, cy, r, seed=0):
-    """One cloud of cushion stuffing: outlined white lobes + soft shading."""
-    base = [(-0.62, 0.18, 0.55), (-0.3, -0.28, 0.62), (0.18, -0.4, 0.66),
-            (0.62, -0.05, 0.56), (0.34, 0.34, 0.58), (-0.18, 0.4, 0.6),
-            (0.0, 0.05, 0.72)]
-    flip = -1 if seed % 2 else 1
-    squish = 0.9 + (seed % 3) * 0.09
-    lobes = [(dx * flip, dy * squish, s) for dx, dy, s in base]
-    for dx, dy, s in lobes:
-        cv.ellipse(cx + dx * r, cy + dy * r, r * s + 4, r * s * 0.88 + 4, INK)
-    for dx, dy, s in lobes:
-        cv.ellipse(cx + dx * r, cy + dy * r - 3, r * s, r * s * 0.88, FLUFF)
-    cv.ring(cx - r * 0.25, cy + r * 0.22, r * 0.34, r * 0.2, 5, FLUFF_SH,
-            0.15 * math.pi, 0.85 * math.pi)
-    cv.ring(cx + r * 0.38, cy - r * 0.18, r * 0.26, r * 0.16, 5, FLUFF_SH,
-            0.1 * math.pi, 0.8 * math.pi)
+    """A cloud of cushion stuffing: shaded lobes, dark outline, inner curls."""
+    rng = random.Random(1000 + seed * 37 + int(cx) * 3 + int(cy))
+    lobes = []
+    for i in range(8):
+        a = i / 8 * 2 * math.pi + rng.uniform(-0.25, 0.25)
+        lobes.append((cx + math.cos(a) * r * 0.52, cy + math.sin(a) * r * 0.42,
+                      r * rng.uniform(0.42, 0.58)))
+    lobes.append((cx, cy, r * 0.62))
+    for x, y, s in lobes:                       # outline pass
+        cv.ellipse(x, y, s + 5, s * 0.88 + 5, INK)
+    for x, y, s in lobes:                       # shadow then lit top
+        cv.ellipse(x, y + s * 0.16, s, s * 0.88, FLUFF_SH)
+        cv.ellipse(x - s * 0.1, y - s * 0.14, s * 0.92, s * 0.78, FLUFF)
+    cv.ring(cx - r * 0.28, cy + r * 0.26, r * 0.3, r * 0.17, 6, FLUFF_D,
+            0.15 * math.pi, 0.9 * math.pi)
+    cv.ring(cx + r * 0.34, cy - r * 0.2, r * 0.24, r * 0.14, 6, FLUFF_D,
+            0.05 * math.pi, 0.85 * math.pi)
+
+
+def fur(cv, cx, cy, rx, ry, count, seed, cols=((242,188,92),(222,152,52)), alpha=255):
+    """Short deterministic fur strokes inside an ellipse, flowing downward."""
+    rng = random.Random(seed)
+    for _ in range(count):
+        a = rng.uniform(0, 2 * math.pi)
+        rr = math.sqrt(rng.uniform(0, 1)) * 0.80
+        x = cx + math.cos(a) * rx * rr
+        y = cy + math.sin(a) * ry * rr
+        ln = rng.uniform(10, 22)
+        sway = rng.uniform(-7, 7)
+        cv.line([(x, y), (x + sway, y + ln)], rng.uniform(4, 7),
+                rng.choice(cols), alpha)
 
 
 def draw():
     cv = Canvas()
-    # room
-    cv.rect(0, 0, 1024, 768, WALL)
-    for x in range(0, 1024, 128):
-        cv.rect(x, 0, x + 34, 768, WALL_SH)
-    cv.rect(0, 742, 1024, 772, (255, 248, 230))
-    cv.rect(0, 772, 1024, 1024, FLOOR)
-    for y in (828, 892, 956):
-        cv.line([(0, y), (1024, y)], 5, FLOOR_D)
-    for x, y in ((140, 800), (420, 862), (760, 800), (250, 928), (640, 928)):
-        cv.line([(x, y), (x, y + 58)], 5, FLOOR_D)
-    cv.ellipse(512, 938, 472, 92, RUG_D)
-    cv.ellipse(512, 930, 452, 84, RUG)
-    cv.ring(512, 930, 392, 64, 6, (238, 190, 140))
+    rng = random.Random(48346)
 
-    # crooked picture, knocked askew by the blast (upper left)
-    pic = [(66, 96), (292, 66), (316, 248), (92, 282)]
-    cv.shape(pic, (140, 92, 52), INK, 8)
-    inner = [(88, 112), (276, 86), (296, 232), (110, 260)]
-    cv.shape(inner, (168, 216, 228), None)
-    cv.ellipse(238, 128, 26, 26, (250, 205, 84))
-    cv.poly([(96, 254), (170, 168), (226, 254)], (92, 158, 110))
-    cv.poly([(180, 250), (246, 182), (292, 236)], (70, 138, 96))
+    # ---- room: warm wall, window light, floor, rug ------------------------
+    cv.vgrad(0, 760, WALL_T, WALL_B)
+    for x in range(0, 1024, 170):               # soft wallpaper stripes
+        cv.rect(x, 0, x + 46, 760, (248, 220, 182))
+    cv.poly([(0, 0), (430, 0), (240, 760), (0, 760)], (253, 238, 210))
+    cv.rect(0, 736, 1024, 770, (255, 246, 226))
+    cv.rect(0, 770, 1024, 1024, FLOOR)
+    for y in (832, 900, 964):
+        cv.line([(0, y), (1024, y)], 6, FLOOR_D)
+    cv.ellipse(512, 946, 500, 96, RUG_D)
+    cv.ellipse(512, 938, 478, 88, RUG)
+    cv.ring(512, 938, 410, 66, 7, (240, 196, 146))
 
-    # ---- sofa ------------------------------------------------------------
-    cv.ellipse(512, 852, 470, 46, FLOOR_D)          # ground shadow
-    cv.rrect(96, 332, 928, 672, 64, SOFA_D)         # backrest shell
-    cv.rrect(118, 368, 500, 648, 48, SOFA)          # left back cushion
-    cv.rrect(524, 368, 906, 648, 48, SOFA)          # right back cushion
-    for cx, cy in ((220, 460), (308, 460), (396, 460),
-                   (220, 556), (308, 556), (396, 556)):
-        cv.ellipse(cx, cy, 11, 11, SOFA_D)
-        cv.ellipse(cx - 3, cy - 3, 4, 4, SOFA_L)
-    cv.line([(142, 396), (142, 620)], 6, SOFA_L)
-    # seat cushions + base
-    cv.rrect(150, 622, 512, 776, 40, SOFA_L)
-    cv.rrect(512, 622, 874, 776, 40, SOFA)
-    cv.rrect(120, 748, 904, 842, 34, SOFA_D)
-    # arms
-    cv.rrect(58, 516, 218, 838, 58, SOFA)
-    cv.rrect(806, 516, 966, 838, 58, SOFA)
-    cv.ellipse(138, 544, 72, 34, SOFA_L)
-    cv.ellipse(886, 544, 72, 34, SOFA_L)
-    cv.line(curve(((86, 580), (80, 700), (86, 800), (104, 832))), 6, SOFA_D)
-    cv.line(curve(((938, 580), (944, 700), (938, 800), (920, 832))), 6, SOFA_D)
-    cv.line([(176, 656), (500, 656)], 6, SOFA_D)
-    for x in (168, 856):
-        cv.rect(x - 13, 838, x + 13, 884, (110, 72, 44))
-    # intact throw pillow tucked on the left seat, clear of the wreck
-    cv.shape([(206, 596), (316, 580), (332, 696), (220, 712)], RED, INK, 7)
-    cv.shape([(238, 622), (292, 614), (300, 670), (246, 680)], CREAM, None)
+    # crooked picture knocked askew by the blast (upper right)
+    cv.shape([(742, 58), (972, 96), (944, 268), (716, 226)], (146, 94, 52), INK, 9)
+    cv.shape([(764, 80), (948, 112), (926, 244), (740, 208)], (172, 220, 232), None)
+    cv.ellipse(896, 140, 27, 27, (252, 208, 84))
+    cv.poly([(748, 210), (828, 128), (884, 216)], (94, 160, 112))
+    cv.poly([(838, 214), (902, 150), (928, 206)], (70, 140, 98))
 
-    # ---- the exploded right cushion --------------------------------------
+    # ---- sofa: teal, spanning the frame, BOTH cushions wrecked ------------
+    cv.ellipse(512, 866, 492, 50, FLOOR_D)
+    cv.rrect(66, 318, 958, 690, 70, SOFA_D)
+    cv.rrect(92, 352, 498, 664, 52, SOFA)       # left back cushion
+    cv.rrect(526, 352, 932, 664, 52, SOFA)      # right back cushion
+    for cx, cy in ((196, 448), (296, 448), (396, 448),
+                   (196, 556), (296, 556), (396, 556)):
+        cv.ellipse(cx, cy, 12, 12, SOFA_D)
+        cv.ellipse(cx - 3, cy - 3, 5, 5, SOFA_L)
+    cv.rrect(128, 630, 512, 792, 42, SOFA_L)    # seat cushions
+    cv.rrect(512, 630, 896, 792, 42, SOFA)
+    cv.rrect(98, 758, 926, 856, 36, SOFA_D)     # base
+    cv.rrect(36, 506, 206, 856, 60, SOFA)       # arms
+    cv.rrect(818, 506, 988, 856, 60, SOFA)
+    cv.ellipse(121, 538, 76, 36, SOFA_L)
+    cv.ellipse(903, 538, 76, 36, SOFA_L)
+    for x in (150, 874):
+        cv.rect(x - 14, 852, x + 14, 902, (110, 72, 44))
+
+    # left cushion: smaller tear (the dog started here)
+    tear = []
+    for i in range(16):
+        a = i / 16 * 2 * math.pi
+        r = 96 if i % 2 == 0 else 66
+        tear.append((252 + r * math.cos(a), 512 + r * 0.92 * math.sin(a)))
+    cv.shape(tear, HOLE, INK, 9)
+    puff(cv, 218, 478, 46, 11)
+    puff(cv, 292, 540, 50, 12)
+    puff(cv, 252, 512, 38, 13)
+
+    # right cushion: the main explosion
     hole = []
-    for i in range(18):
-        a = i / 18 * 2 * math.pi
-        r = 140 if i % 2 == 0 else 100
-        hole.append((758 + r * 1.05 * math.cos(a), 492 + r * 0.95 * math.sin(a)))
-    cv.shape(hole, HOLE, INK, 8)
-    # torn fabric flaps curling out of the hole
-    for pts in ([(668, 408), (588, 336), (690, 368)],
-                [(842, 396), (926, 326), (880, 434)],
-                [(856, 584), (946, 630), (826, 650)],
-                [(656, 580), (574, 640), (688, 642)]):
-        cv.shape(pts, SOFA_L, INK, 7)
-    # a sprung coil poking out
-    coil = [(758 + 26 * math.sin(t * 5.2), 448 + t * 100) for t in
-            [i / 40 for i in range(41)]]
-    cv.line(coil, 8, (120, 132, 140))
-    # stuffing bursting out of the hole
-    puff(cv, 716, 452, 54, 1)
-    puff(cv, 806, 470, 58, 2)
-    puff(cv, 758, 548, 62, 3)
-    puff(cv, 650, 566, 48, 4)
-    puff(cv, 868, 560, 50, 5)
-    puff(cv, 770, 378, 46, 6)
-    # redraw the dark rip over the stuffing so the tear reads first
+    for i in range(20):
+        a = i / 20 * 2 * math.pi
+        r = 168 if i % 2 == 0 else 118
+        hole.append((742 + r * 1.02 * math.cos(a), 500 + r * 0.94 * math.sin(a)))
+    cv.shape(hole, HOLE, INK, 10)
+    for pts in ([(646, 404), (548, 312), (668, 356)],
+                [(838, 392), (938, 302), (884, 428)],
+                [(862, 596), (964, 652), (828, 664)],
+                [(630, 592), (536, 656), (664, 656)]):
+        cv.shape(pts, SOFA_L, INK, 8)           # torn fabric flaps
+    coil = [(742 + 30 * math.sin(t * 5.6), 442 + t * 118)
+            for t in [i / 44 for i in range(45)]]
+    cv.line(coil, 10, (128, 140, 148))          # sprung coil
+    puff(cv, 694, 452, 62, 21)
+    puff(cv, 800, 474, 66, 22)
+    puff(cv, 742, 562, 70, 23)
+    puff(cv, 626, 576, 54, 24)
+    puff(cv, 866, 568, 56, 25)
+    puff(cv, 756, 368, 52, 26)
     rip = []
     for i in range(16):
         a = i / 16 * 2 * math.pi
-        r = 86 if i % 2 == 0 else 58
-        rip.append((758 + r * 1.05 * math.cos(a), 492 + r * 0.95 * math.sin(a)))
-    cv.shape(rip, HOLE, INK, 8)
-    cv.line(coil, 8, (150, 164, 172))
-    puff(cv, 706, 530, 34, 2)
-    puff(cv, 812, 448, 32, 5)
-    # stuffing strands trailing from the rip to the seat
-    for pts in ([(716, 556), (692, 612), (706, 664)],
-                [(800, 556), (826, 614), (812, 668)]):
-        cv.line(curve((pts[0], pts[1], pts[1], pts[2])), 20, INK)
-        cv.line(curve((pts[0], pts[1], pts[1], pts[2])), 12, FLUFF)
-    cv.shape([(668, 408), (588, 336), (690, 368)], SOFA_L, INK, 7)
-    cv.shape([(842, 396), (926, 326), (880, 434)], SOFA_L, INK, 7)
-    # torn seat cushion: dark gash + stuffing spilling down the sofa front
-    gash = [(676, 656), (724, 632), (762, 662), (806, 636), (848, 668),
-            (820, 706), (760, 692), (706, 712), (680, 690)]
-    cv.shape(gash, HOLE, INK, 7)
-    puff(cv, 764, 678, 58)
-    puff(cv, 800, 752, 52)
-    puff(cv, 838, 824, 48)
-    # blast lines + flying fluff with trails
-    for a in (-2.6, -2.1, -1.55, -1.0, -0.45, 0.15, 0.7):
-        x0 = 758 + 168 * math.cos(a)
-        y0 = 492 + 156 * math.sin(a)
-        cv.line([(x0, y0), (x0 + 44 * math.cos(a), y0 + 44 * math.sin(a))],
-                9, INK)
-    for cx, cy, r in ((918, 330, 40), (596, 300, 34), (952, 470, 34),
-                      (560, 668, 36), (952, 632, 34)):
-        cv.line([(cx - r - 34, cy + 16), (cx - r + 4, cy + 4)], 6, FLUFF_SH)
-        puff(cv, cx, cy, r)
+        r = 92 if i % 2 == 0 else 60
+        rip.append((742 + r * math.cos(a), 500 + r * 0.92 * math.sin(a)))
+    cv.shape(rip, HOLE, INK, 9)                 # dark rip reads first
+    cv.line(coil, 9, (158, 172, 180))
+    puff(cv, 688, 542, 38, 27)
+    puff(cv, 800, 448, 36, 28)
+    for a in (-2.7, -2.15, -1.6, -1.05, -0.5, 0.1, 0.65, 1.2):
+        x0 = 742 + 196 * math.cos(a)
+        y0 = 500 + 182 * math.sin(a)
+        cv.line([(x0, y0), (x0 + 52 * math.cos(a), y0 + 52 * math.sin(a))], 10, INK)
+    # seat gash spilling stuffing down the front
+    cv.shape([(664, 668), (722, 640), (766, 672), (816, 644), (862, 680),
+              (828, 720), (762, 704), (702, 724), (674, 700)], HOLE, INK, 8)
+    puff(cv, 766, 692, 64, 31)
+    puff(cv, 806, 770, 58, 32)
+    puff(cv, 848, 842, 52, 33)
+    # airborne fluff with motion trails
+    for cx, cy, r in ((934, 322, 44), (566, 268, 38), (966, 478, 38),
+                      (92, 372, 40), (540, 700, 40), (968, 700, 36),
+                      (150, 250, 34), (884, 196, 36)):
+        cv.line([(cx - r - 42, cy + 20), (cx - r + 2, cy + 6)], 7, FLUFF_D)
+        puff(cv, cx, cy, r, int(cx + cy) % 9)
 
-    # ---- the dog ----------------------------------------------------------
-    # tail, wagging hard (right side, behind body)
-    tail = curve(((640, 830), (764, 812), (858, 772), (892, 700)),
-                 ((892, 700), (916, 762), (900, 838), (830, 884)),
-                 ((830, 884), (756, 916), (680, 900), (640, 866)),
-                 ((640, 866), (628, 850), (632, 838), (640, 830)))
-    cv.shape(tail, GOLD, INK, 8)
-    for pts in ([(700, 852), (796, 826), (862, 762)],
-                [(706, 878), (806, 862), (874, 806)]):
-        cv.line(curve((pts[0], pts[1], pts[1], pts[2])), 7, GOLD_D)
-    for r in (46, 74):
-        cv.ring(896, 700, r, r * 0.8, 8, INK, -0.7, 0.55)
+    # ---- the dog: huge, central, proud ------------------------------------
+    tail = curve(((652, 856), (768, 852), (856, 826), (898, 764)),
+                 ((898, 764), (928, 820), (912, 884), (848, 914)),
+                 ((848, 914), (768, 940), (690, 922), (652, 888)),
+                 ((652, 888), (642, 872), (644, 862), (652, 856)))
+    cv.shape(tail, GOLD, INK, 9)
+    cv.line(curve(((700, 884), (800, 878), (866, 838), (888, 788))), 7, GOLD_D)
+    cv.line(curve(((706, 908), (806, 906), (872, 874), (896, 830))), 7, GOLD_D)
+    for r in (52, 84):                          # wag arcs
+        cv.ring(908, 756, r, r * 0.82, 9, INK, -0.75, 0.6)
 
-    # haunches + torso
-    body = curve(((408, 548), (344, 640), (322, 780), (344, 884)),
-                 ((344, 884), (420, 922), (604, 922), (680, 884)),
-                 ((680, 884), (702, 780), (680, 640), (616, 548)),
-                 ((616, 548), (556, 512), (468, 512), (408, 548)))
-    cv.shape(body, GOLD, INK, 8)
-    cv.ellipse(384, 812, 86, 104, GOLD_D)           # haunch shading
-    cv.ellipse(640, 812, 86, 104, GOLD_D)
-    cv.ellipse(512, 706, 104, 162, CREAM)           # proud chest
-    cv.ring(512, 706, 104, 162, 6, GOLD_D, 0.15 * math.pi, 0.85 * math.pi)
-    # hind paws peeking out at the sides
-    for cx in (352, 672):
-        cv.blob(cx, 906, 62, 34, GOLD, INK, 7)
-        for dx in (-24, 0, 24):
-            cv.line([(cx + dx, 884), (cx + dx, 906)], 6, INK)
-    # planted front leg (left)
-    leg = curve(((432, 664), (420, 760), (418, 840), (424, 898)),
-                ((424, 898), (448, 910), (472, 910), (488, 898)),
-                ((488, 898), (490, 800), (486, 724), (480, 664)),
-                ((480, 664), (464, 650), (446, 650), (432, 664)))
+    body = curve(((396, 560), (322, 668), (300, 816), (330, 918)),
+                 ((330, 918), (420, 962), (606, 962), (696, 918)),
+                 ((696, 918), (726, 816), (704, 668), (630, 560)),
+                 ((630, 560), (560, 520), (466, 520), (396, 560)))
+    cv.shape(body, GOLD, INK, 10)
+    cv.ellipse(372, 830, 84, 100, (226, 156, 54))
+    cv.ellipse(654, 830, 84, 100, (226, 156, 54))
+    fur(cv, 513, 740, 170, 190, 220, 42)
+    cv.ellipse(513, 726, 118, 176, CREAM)       # proud cream chest
+    fur(cv, 513, 726, 96, 152, 110, 43, cols=((248,232,196),(255,250,238)))
+    for cx in (338, 688):                       # hind paws
+        cv.blob(cx, 928, 68, 38, GOLD, INK, 8)
+        for dx in (-27, 0, 27):
+            cv.line([(cx + dx, 904), (cx + dx, 928)], 7, INK)
+    # planted front leg (right), paw flat on a pile of evidence
+    leg = curve(((552, 686), (544, 792), (542, 874), (548, 928)),
+                ((548, 928), (576, 942), (604, 942), (618, 928)),
+                ((618, 928), (620, 824), (616, 744), (610, 686)),
+                ((610, 686), (592, 670), (568, 670), (552, 686)))
     cv.poly(leg, GOLD)
-    cv.line(curve(((432, 664), (420, 760), (418, 840), (424, 898))), 7, INK)
-    cv.line(curve(((488, 898), (490, 800), (486, 724), (480, 664))), 7, INK)
-    cv.blob(455, 908, 52, 30, CREAM, INK, 7)
-    for dx in (-20, 2, 24):
-        cv.line([(455 + dx, 890), (455 + dx, 910)], 6, INK)
+    cv.line(curve(((552, 686), (544, 792), (542, 874), (548, 928))), 8, INK)
+    cv.line(curve(((618, 928), (620, 824), (616, 744), (610, 686))), 8, INK)
+    fur(cv, 581, 800, 30, 110, 80, 44)
+    cv.blob(583, 938, 58, 34, CREAM, INK, 8)
+    for dx in (-22, 2, 26):
+        cv.line([(583 + dx, 918), (583 + dx, 940)], 7, INK)
 
-    # raised front paw: the universal "wasn't me" wave (right)
-    arm = curve(((418, 612), (334, 596), (276, 540), (258, 452)))
-    cv.line(arm, 68, INK)
-    cv.line(arm, 50, GOLD)
-    cv.blob(252, 420, 52, 62, GOLD, INK, 7)         # raised paw
-    cv.ellipse(252, 438, 30, 34, CREAM)             # paw pad
-    for dx, dy in ((-34, -34), (0, -46), (34, -34)):
-        cv.blob(252 + dx, 420 + dy, 15, 19, GOLD, INK, 6)
-    for r in (84, 116):                             # wave motion arcs
-        cv.ring(252, 420, r, r, 8, INK, -2.95, -1.85)
-    puff(cv, 302, 488, 30)                          # fluff stuck to the paw
+    # raised front paw (left): the universal "wasn't me" wave
+    arm = curve(((416, 628), (322, 606), (252, 540), (228, 440)))
+    cv.line(arm, 78, INK)
+    cv.line(arm, 58, GOLD)
+    cv.blob(222, 402, 58, 70, GOLD, INK, 8)
+    cv.ellipse(222, 424, 34, 38, CREAM)         # paw pad
+    cv.ellipse(222, 410, 15, 17, PINK)
+    for dx, dy in ((-38, -38), (0, -52), (38, -38)):
+        cv.blob(222 + dx, 402 + dy, 17, 21, GOLD, INK, 7)
+        cv.ellipse(222 + dx, 402 + dy + 4, 8, 10, PINK)
+    for r in (96, 132):                         # wave arcs
+        cv.ring(222, 402, r, r, 9, INK, -3.0, -1.8)
+    puff(cv, 282, 478, 34, 51)                  # fluff stuck to the paw
 
     # collar + tag
-    cv.shape([(420, 528), (604, 528), (592, 578), (432, 578)], RED, INK, 7)
-    cv.blob(512, 592, 24, 24, (250, 205, 84), INK, 6)
-    cv.ellipse(512, 592, 8, 8, GOLD_D)
+    cv.shape([(404, 542), (622, 542), (608, 598), (418, 598)], RED, INK, 8)
+    cv.blob(513, 614, 27, 27, (252, 208, 84), INK, 7)
+    cv.ellipse(513, 614, 9, 9, GOLD_D)
 
-    # ears (behind head)
-    ear_l = curve(((392, 282), (318, 320), (300, 452), (338, 548)),
-                  ((338, 548), (372, 588), (424, 566), (430, 500)),
-                  ((430, 500), (436, 392), (428, 316), (392, 282)))
-    cv.shape(ear_l, EAR, INK, 8)
-    ear_r = curve(((632, 282), (700, 316), (720, 438), (690, 532)),
-                  ((690, 532), (660, 572), (608, 552), (600, 492)),
-                  ((600, 492), (594, 390), (600, 316), (632, 282)))
-    cv.shape(ear_r, EAR, INK, 8)
-    cv.line(curve(((362, 360), (344, 440), (356, 520), (388, 548))), 7, GOLD_D)
-    cv.line(curve(((662, 360), (678, 436), (668, 512), (640, 540))), 7, GOLD_D)
+    # ears, floppy and enormous
+    ear_l = curve(((368, 268), (284, 308), (262, 430), (300, 522)),
+                  ((300, 522), (322, 492), (344, 528), (366, 500)),
+                  ((366, 500), (388, 530), (406, 500), (404, 440)),
+                  ((404, 440), (410, 360), (404, 304), (368, 268)))
+    cv.shape(ear_l, EAR, INK, 10)
+    ear_r = curve(((658, 268), (740, 304), (764, 424), (732, 516)),
+                  ((732, 516), (712, 486), (690, 522), (668, 496)),
+                  ((668, 496), (646, 526), (630, 496), (630, 436)),
+                  ((630, 436), (624, 356), (630, 304), (658, 268)))
+    cv.shape(ear_r, EAR, INK, 10)
+    fur(cv, 336, 410, 48, 96, 90, 46, cols=((206,128,44),(176,102,30)))
+    fur(cv, 694, 406, 48, 94, 90, 47, cols=((206,128,44),(176,102,30)))
 
-    # head, chin up
-    cv.blob(512, 392, 168, 156, GOLD, INK, 8)
-    cv.ellipse(420, 470, 58, 44, GOLD_D)            # cheek shading
-    cv.ellipse(604, 470, 58, 44, GOLD_D)
-    cv.ellipse(398, 452, 30, 20, PINK)              # blush
-    cv.ellipse(626, 452, 30, 20, PINK)
+    # head: chin up, filling the frame
+    cv.blob(513, 388, 196, 182, GOLD, INK, 10)
+    fur(cv, 513, 388, 170, 156, 200, 48)
+    cv.ellipse(398, 478, 60, 44, (228, 158, 56))
+    cv.ellipse(628, 478, 60, 44, (228, 158, 56))
+    cv.ellipse(374, 458, 36, 24, (248, 178, 158))     # blush
+    cv.ellipse(652, 458, 36, 24, (248, 178, 158))
     # muzzle
-    cv.blob(512, 472, 98, 70, CREAM, INK, 7)
-    cv.blob(512, 436, 40, 28, INK, None)
-    cv.ellipse(498, 426, 13, 8, (255, 255, 255))
-    cv.line([(512, 462), (512, 484)], 7, INK)
-    # smug, lopsided, absolutely-innocent smile
-    cv.line(curve(((448, 492), (486, 518), (548, 520), (584, 488))), 9, INK)
-    cv.line([(584, 488), (596, 476)], 9, INK)
-    # side-eye: pupils slid hard away from the wreckage
-    for cx in (444, 580):
-        cv.blob(cx, 378, 36, 42, FLUFF, INK, 7)
-        cv.ellipse(cx - 16, 372, 15, 19, INK)
-        cv.ellipse(cx - 21, 364, 6, 7, FLUFF)
+    cv.blob(513, 486, 114, 80, CREAM, INK, 8)
+    fur(cv, 513, 500, 96, 62, 90, 49, cols=((248,232,196),(255,250,238)))
+    cv.blob(513, 444, 47, 33, INK, None)        # nose
+    cv.ellipse(496, 432, 16, 10, WHITE)
+    cv.line([(513, 474), (513, 500)], 8, INK)
+    # smug lopsided grin, one tooth, fluff strand hanging from the corner
+    cv.line(curve(((436, 506), (482, 538), (556, 540), (600, 498))), 11, INK)
+    cv.line([(600, 498), (616, 482)], 11, INK)
+    cv.shape([(540, 532), (566, 530), (562, 556), (544, 556)], WHITE, INK, 6)
+    cv.line(curve(((600, 498), (626, 528), (620, 566), (596, 584))), 16, INK)
+    cv.line(curve(((600, 498), (626, 528), (620, 566), (596, 584))), 9, FLUFF)
+    puff(cv, 592, 592, 26, 52)
+    # eyes: huge, pupils slid hard AWAY from the wreckage (to the left)
+    for cx in (428, 598):
+        cv.blob(cx, 376, 45, 52, WHITE, INK, 8)
+        cv.ellipse(cx - 22, 366, 19, 24, INK)
+        cv.ellipse(cx - 29, 356, 8, 9, WHITE)
+        cv.ring(cx, 376, 45, 52, 7, INK, 1.15 * math.pi, 1.85 * math.pi)
     # brows raised to the ceiling
-    cv.line(curve(((402, 316), (432, 292), (474, 290), (492, 308))), 11, INK)
-    cv.line(curve(((534, 308), (552, 290), (594, 292), (624, 316))), 11, INK)
-    # forehead wrinkles of pure innocence
-    cv.line(curve(((468, 282), (492, 268), (532, 268), (556, 282))), 6, GOLD_D)
+    cv.line(curve(((368, 306), (406, 276), (462, 272), (488, 296))), 14, INK)
+    cv.line(curve(((540, 296), (566, 272), (622, 276), (660, 306))), 14, INK)
+    cv.line(curve(((452, 262), (486, 246), (542, 246), (576, 262))), 7, GOLD_D)
+    # evidence: fluff wig on top, tuft on the ear
+    puff(cv, 513, 196, 72, 53)
+    puff(cv, 330, 286, 40, 54)
+    puff(cv, 706, 300, 34, 55)
 
-    puff(cv, 614, 508, 24, 3)  # a guilty tuft at the corner of the smile
-    # evidence: a fluff wig + a tuft on the ear
-    puff(cv, 512, 232, 62)
-    puff(cv, 356, 300, 34)
+    # ---- foreground fluff drifts + paw-print trail -------------------------
+    for cx, cy, r in ((108, 902, 66), (224, 962, 56), (812, 962, 60),
+                      (930, 894, 68), (430, 978, 50), (640, 982, 46),
+                      (76, 796, 42), (956, 792, 44), (150, 982, 44),
+                      (896, 978, 46), (320, 990, 40), (726, 990, 40)):
+        puff(cv, cx, cy, r, int(cx * 7 + cy) % 13)
+    for pts in ([(772, 862), (838, 848), (814, 892)],):
+        cv.shape(pts, SOFA_L, INK, 7)           # torn fabric scraps
+    for cx, cy in ((700, 916), (770, 884), (838, 916)):   # paw prints in fluff
+        cv.ellipse(cx, cy, 17, 13, FLUFF_D)
+        for dx in (-18, 0, 18):
+            cv.ellipse(cx + dx, cy - 18, 7, 9, FLUFF_D)
 
-    # ---- fluff everywhere on the floor ------------------------------------
-    for cx, cy, r in ((120, 884, 58), (226, 946, 50), (806, 946, 54),
-                      (918, 876, 60), (512, 966, 48), (322, 972, 40),
-                      (706, 972, 42), (88, 782, 36), (944, 780, 38),
-                      (168, 968, 38), (880, 962, 40)):
-        puff(cv, cx, cy, r, int(cx + cy) % 7)
-    # torn fabric scraps among the fluff
-    for pts in ([(196, 852), (262, 838), (240, 884)],
-                [(780, 856), (848, 842), (822, 890)],
-                [(438, 950), (492, 938), (472, 978)]):
-        cv.shape(pts, SOFA_L, INK, 6)
+    # ---- speech bubble: the denial, in letters nobody can miss -------------
+    cv.shape([(356, 150), (428, 252), (452, 128)], WHITE, INK, 8)
+    cv.blob(282, 108, 262, 94, WHITE, INK, 10)
+    text(cv, "I SAW", 282, 68, 10)
+    text(cv, "NOTHING.", 282, 146, 10)
 
-    # ---- speech bubble -----------------------------------------------------
-    cv.shape([(648, 196), (606, 300), (700, 214)], FLUFF, INK, 7)
-    cv.blob(764, 126, 242, 104, FLUFF, INK, 8)
-    text(cv, "I SAW", 764, 92, 54, width=8)
-    text(cv, "NOTHING.", 764, 162, 54, width=8)
     return cv
 
 
 def png_bytes(rgb):
-    raw = b"".join(b"\x00" + rgb[y * W * 3:(y + 1) * W * 3]
-                   for y in range(H))
+    raw = b"".join(b"\x00" + rgb[y * W * 3:(y + 1) * W * 3] for y in range(H))
 
     def chunk(tag, data):
         return (struct.pack(">I", len(data)) + tag + data +
@@ -441,14 +477,14 @@ def png_bytes(rgb):
 
 def main():
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+    data = png_bytes(draw().downsample())
     try:
         os.makedirs(out_dir, exist_ok=True)
-        path = os.path.join(out_dir, "entry.png")
-        with open(path, "wb") as fh:
-            fh.write(png_bytes(draw().downsample()))
+        with open(os.path.join(out_dir, "entry.png"), "wb") as fh:
+            fh.write(data)
     except OSError:
         with open("entry.png", "wb") as fh:
-            fh.write(png_bytes(draw().downsample()))
+            fh.write(data)
 
 
 if __name__ == "__main__":
