@@ -4,13 +4,15 @@
 [![rank](https://make.fun/badge/u-bryanphan-sofa-fluff-denial-pairwise-image-judge-48346fd1/TvvT0712-nb/sofa-fluff-denial/rank.svg)](https://make.fun/bounty/u-bryanphan-sofa-fluff-denial-pairwise-image-judge-48346fd1/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-bryanphan-sofa-fluff-denial-pairwise-image-judge-48346fd1)
 [![reward](https://make.fun/badge/u-bryanphan-sofa-fluff-denial-pairwise-image-judge-48346fd1/TvvT0712-nb/sofa-fluff-denial/reward.svg)](https://make.fun/bounty/u-bryanphan-sofa-fluff-denial-pairwise-image-judge-48346fd1?utm_source=github&utm_medium=readme&utm_campaign=u-bryanphan-sofa-fluff-denial-pairwise-image-judge-48346fd1)
 
-Revision entry: a huge, proud golden retriever sits centre-frame amid the
-exploded wreckage of a teal sofa — both cushions torn open, stuffing bursting
-out, airborne fluff, drifts of fluff and paw prints at its feet. One paw is
-raised in denial, eyes slid hard away from the wreckage, a strand of stuffing
-hanging from its smug grin, fluff wig on its head, speech bubble: "I SAW
-NOTHING." Pure-stdlib deterministic renderer (supersampled scanline shapes,
-seeded fur strokes, bitmap lettering), no dependencies.
+Revision 2 entry: an angelic golden retriever sits huge and proud in the
+wreckage of a sofa whose cushions have exploded on both sides — torn
+upholstery flaps, escaping springs, stuffing volcanoes, airborne fluff,
+floor drifts and a paw-print trail. Halo tilted, one paw raised in solemn
+oath, eyes slid hard away from the wreck, a strand of stuffing hanging from
+its smug grin and one puff balanced on its nose, it swears: "NOT ME. IT
+EXPLODED BY ITSELF!" Pure-stdlib deterministic renderer (supersampled
+scanline shapes, alpha glazes, seeded fur strokes, hand-lettered stroke
+type), no dependencies.
 
 Bounty: https://make.fun/bounty/u-bryanphan-sofa-fluff-denial-pairwise-image-judge-48346fd1
 
